@@ -1,0 +1,32 @@
+# ==============================
+# FRCO Default Configuration
+# ==============================
+
+# Dataset
+dataset: "CIFAR10"         # CIFAR10 or CIFAR100
+
+# Federation
+num_clients: 10
+alpha: 0.5                 # Dirichlet non-IID parameter (lower = more heterogeneous)
+
+# Training
+batch_size: 128
+num_rounds: 100
+E: 5                       # Local SGD steps per round
+lr: 0.01
+
+# FRCO-specific
+lambda: 1.0                # Consensus regularization weight
+m: 500                     # Reference set size |A|
+
+# FedDF-specific
+distill_epochs: 5
+distill_lr: 0.01
+temperature: 3.0
+
+# FedProto-specific
+proto_weight: 1.0
+
+# Output
+results_dir: "results"
+algo: "frco"
