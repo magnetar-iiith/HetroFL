@@ -1,0 +1,12 @@
+# Pathological label split (2 classes per client) and IID control.
+name: pathological
+fixed: {tiers: paper, feature_dim: 128, num_rounds: 200, dataset: CIFAR10}
+grid:
+  partition: [shards, iid]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco_pc, zeta: 0.5, safeguard: none}
+  - {algo: [tier_fedavg, fml, feddf, fedmd, dsfl, ktpfl, fedhenn, fd, fedproto, fedgh, fedtgp]}

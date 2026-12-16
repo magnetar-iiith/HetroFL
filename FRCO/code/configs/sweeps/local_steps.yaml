@@ -1,0 +1,12 @@
+# Local steps E (Remark 3: the bound is minimised at a finite E; stale-target mismatch grows with E).
+name: local_steps
+fixed: {tiers: small, dataset: CIFAR10, alpha: 0.5, num_rounds: 300}
+grid:
+  E: [1, 5, 20]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco_pc, zeta: 0.5, safeguard: none}
+  - {algo: [feddf, fedmd, fedproto]}

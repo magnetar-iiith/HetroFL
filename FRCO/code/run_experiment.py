@@ -1,118 +1,143 @@
-"""
-FRCO Experiment Runner
-Usage:
-    python run_experiment.py --config configs/default.yaml
-    python run_experiment.py --config configs/default.yaml --algo local_only --alpha 0.1
+"""Run (or resume) one experiment.
+
+    python run_experiment.py --algo frco_pc --zeta 0.5 --dataset CIFAR10 --alpha 0.1
+    python run_experiment.py --config configs/default.yaml --set lr=0.3 --set E=10
+
+Re-running the same command resumes from <run_dir>/ckpt/latest.pt if the run was
+interrupted (crash, reboot, SIGTERM from a scheduler). A finished run is skipped unless
+`num_rounds` was increased (it is then extended) or --fresh is given.
 """
 import argparse
+import json
+import os
+import shutil
+import sys
+
 import yaml
-import torch
-import numpy as np
-import random
-from data.datasets import get_cifar_datasets
-from models import get_model
-from algorithms import get_algorithm
+
+NAME_KEYS = {"algo", "dataset", "alpha", "num_clients", "E", "lr", "lambda", "zeta",
+             "safeguard", "proj_source", "feddf_mode", "proto_weight", "seed", "tiers",
+             "matched_zeta", "run_dir", "results_dir"}
 
 
-def set_seed(seed):
-    torch.manual_seed(seed)
-    np.random.seed(seed)
-    random.seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
+def run_name(cfg, extra_keys=()):
+    a = cfg["algo"]
+    parts = [a, cfg["dataset"], str(cfg["tiers"]).replace(",", "-"), f"a{cfg['alpha']}",
+             f"K{cfg['num_clients']}", f"E{cfg['E']}", f"lr{cfg['lr']}"]
+    if a in ("frco", "frco_pc"):
+        parts.append(f"lam{cfg['lambda']}")
+    if a == "frco_pc":
+        parts += [f"z{cfg['zeta']}", f"sg-{cfg['safeguard']}"]
+        if cfg.get("proj_source", "minibatch") != "minibatch":
+            parts.append(f"proj-{cfg['proj_source']}")
+    if a == "feddf" and cfg.get("feddf_mode", "group_avg") != "group_avg":
+        parts.append(cfg["feddf_mode"])
+    for k in sorted(set(extra_keys) - NAME_KEYS):
+        parts.append(f"{k}{cfg[k]}")
+    parts.append(f"s{cfg['seed']}")
+    return "_".join(str(p) for p in parts)
 
 
-def assign_tiers(num_clients):
-    """Assign architecture tiers to clients.
-    
-    Default split: roughly equal thirds.
-    Tier 1 (ResNet-18): high-capacity devices
-    Tier 2 (MobileNetV2): medium-capacity devices
-    Tier 3 (ShuffleNetV2 x0.5): low-capacity devices
-    """
-    tiers = []
-    tier_names = ['resnet18', 'mobilenetv2', 'shufflenetv2']
-    split_size = num_clients // 3
-    remainder = num_clients % 3
+class _Tee:
+    def __init__(self, path, stream):
+        self.f = open(path, "a", buffering=1)
+        self.s = stream
 
-    for i, name in enumerate(tier_names):
-        count = split_size + (1 if i < remainder else 0)
-        tiers.extend([name] * count)
-    return tiers
+    def write(self, x):
+        self.s.write(x)
+        self.f.write(x)
+
+    def flush(self):
+        self.s.flush()
+        self.f.flush()
 
 
-def main():
-    parser = argparse.ArgumentParser(description='FRCO Experiments')
-    parser.add_argument('--config', type=str, default='configs/default.yaml')
-    # Command-line overrides
-    parser.add_argument('--algo', type=str, default=None)
-    parser.add_argument('--dataset', type=str, default=None)
-    parser.add_argument('--alpha', type=float, default=None)
-    parser.add_argument('--lam', type=float, default=None, help='Lambda (consensus weight)')
-    parser.add_argument('--m', type=int, default=None, help='Reference set size')
-    parser.add_argument('--E', type=int, default=None, help='Local SGD steps')
-    parser.add_argument('--num_rounds', type=int, default=None)
-    parser.add_argument('--seed', type=int, default=42)
-    args = parser.parse_args()
-
-    with open(args.config, 'r') as f:
-        config = yaml.safe_load(f)
-
-    # Apply command-line overrides
-    if args.algo is not None:
-        config['algo'] = args.algo
-    if args.dataset is not None:
-        config['dataset'] = args.dataset
-    if args.alpha is not None:
-        config['alpha'] = args.alpha
-    if args.lam is not None:
-        config['lambda'] = args.lam
-    if args.m is not None:
-        config['m'] = args.m
-    if args.E is not None:
-        config['E'] = args.E
-    if args.num_rounds is not None:
-        config['num_rounds'] = args.num_rounds
-
-    set_seed(args.seed)
-    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    print(f"Device: {device}")
-    if device.type == 'cuda':
-        print(f"GPU: {torch.cuda.get_device_name()}")
-
-    # Data
-    train_ds, test_ds, clients_data, num_classes = get_cifar_datasets(
-        dataset_name=config['dataset'],
-        num_clients=config['num_clients'],
-        alpha=config['alpha']
-    )
-    config['num_classes'] = num_classes
-    print(f"Dataset: {config['dataset']} | Classes: {num_classes} | "
-          f"Clients: {config['num_clients']} | α={config['alpha']}")
-    for i, cd in enumerate(clients_data):
-        print(f"  Client {i}: {len(cd)} samples")
-
-    # Models with tier assignments
-    tier_assignments = assign_tiers(config['num_clients'])
-    models = []
-    for i in range(config['num_clients']):
-        tier = tier_assignments[i]
-        model = get_model(tier, num_classes).to(device)
-        param_count = sum(p.numel() for p in model.parameters())
-        print(f"  Client {i} → {tier} ({param_count/1e6:.2f}M params)")
-        models.append(model)
-
-    # Algorithm
-    algo = get_algorithm(
-        config['algo'], clients_data, test_ds, models, device, config,
-        tier_assignments=tier_assignments
-    )
-
-    print(f"\n{'='*60}")
-    print(f"Starting {config['algo'].upper()} training")
-    print(f"{'='*60}\n")
-    algo.train()
+def _parse_value(v):
+    try:
+        return yaml.safe_load(v)
+    except Exception:
+        return v
 
 
-if __name__ == '__main__':
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--config", default="configs/default.yaml")
+    for k, t in [("algo", str), ("dataset", str), ("alpha", float), ("lam", float),
+                 ("zeta", float), ("safeguard", str), ("m", int), ("E", int), ("lr", float),
+                 ("num_rounds", int), ("seed", int), ("tiers", str), ("num_clients", int),
+                 ("results_dir", str)]:
+        p.add_argument(f"--{k}", type=t, default=None)
+    p.add_argument("--set", action="append", default=[], help="key=value override")
+    p.add_argument("--run_dir", default=None)
+    p.add_argument("--fresh", action="store_true", help="delete an existing run dir and restart")
+    a = p.parse_args()
+    with open(a.config) as f:
+        cfg = yaml.safe_load(f)
+    for k in ["algo", "dataset", "alpha", "zeta", "safeguard", "m", "E", "lr", "num_rounds",
+              "seed", "tiers", "num_clients", "results_dir"]:
+        if getattr(a, k) is not None:
+            cfg[k] = getattr(a, k)
+    if a.lam is not None:
+        cfg["lambda"] = a.lam
+    for s in a.set:
+        k, v = s.split("=", 1)
+        cfg[k] = _parse_value(v)
+    if a.run_dir:
+        cfg["run_dir"] = a.run_dir
+    return cfg, a.fresh
+
+
+def main(cfg=None, fresh=False):
+    if cfg is None:
+        cfg, fresh = parse_args()
+    if cfg.get("Gamma") is not None:          # total coupling Gamma = K*lambda (Sec. 5.5: lambda ~ 1/K)
+        cfg["lambda"] = float(cfg["Gamma"]) / cfg["num_clients"]
+    run_dir = cfg.get("run_dir") or os.path.join(cfg["results_dir"], run_name(cfg))
+    cfg["run_dir"] = run_dir
+    if fresh and os.path.exists(run_dir):
+        shutil.rmtree(run_dir)
+    fin = os.path.join(run_dir, "final.json")
+    if os.path.exists(fin):
+        with open(fin) as f:
+            done = json.load(f)
+        if done.get("status") in ("done", "diverged") and done.get("rounds", 0) >= cfg["num_rounds"]:
+            print(f"[run] {run_dir} already finished ({done['status']}); use --fresh to rerun")
+            return run_dir
+        os.remove(fin)                       # extend a finished run to more rounds
+    os.makedirs(run_dir, exist_ok=True)
+    sys.stdout = _Tee(os.path.join(run_dir, "log.txt"), sys.__stdout__)
+    sys.stderr = _Tee(os.path.join(run_dir, "log.txt"), sys.__stderr__)
+
+    import torch
+    from frco.algorithms import get_algorithm
+    from frco.data import build_federated_data
+    from frco.logger import RunLogger
+    from frco.models import assign_tiers, get_model
+    from frco.utils import get_device, num_params, set_seed
+
+    device = get_device(cfg.get("device", "auto"))
+    if cfg.get("deterministic", False):
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+    set_seed(cfg["seed"])
+    fed = build_federated_data(cfg, device)
+    tiers = assign_tiers(cfg["num_clients"], cfg["tiers"], cfg.get("tier_layout", "blocks"))
+    set_seed(cfg["seed"])                    # identical Theta^0 for every algorithm
+    models = [get_model(t, fed.num_classes, cfg.get("cifar_stem", True),
+                        cfg.get("feature_dim", 0)).to(device) for t in tiers]
+    cfg_out = dict(cfg, num_classes=fed.num_classes, tier_list=tiers,
+                   client_sizes=[fed.n(i) for i in range(len(tiers))],
+                   client_params=[num_params(m) for m in models])
+    with open(os.path.join(run_dir, "config.yaml"), "w") as f:
+        yaml.safe_dump(cfg_out, f, sort_keys=False)
+    logger = RunLogger(run_dir, {k: v for k, v in cfg.items()}, fsync=cfg.get("fsync", True))
+    print(f"[run] {run_dir} | device={device} | sizes={cfg_out['client_sizes']}")
+    print(f"[run] tiers={tiers}")
+    set_seed(cfg["seed"] + 1)
+    algo = get_algorithm(cfg["algo"], models, fed, cfg, tiers, device, run_dir, logger)
+    algo.run()
+    return run_dir
+
+
+if __name__ == "__main__":
     main()

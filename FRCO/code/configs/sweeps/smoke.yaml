@@ -1,0 +1,16 @@
+# CPU smoke test of every method and option on synthetic images.
+name: smoke
+fixed: {dataset: FAKE, tiers: small, feature_dim: 32, num_rounds: 10, m: 64, n_eval_local: 64,
+        batch_size: 32, E: 2, test_every: 5, lr: 0.5, lambda: 0.005, distill_steps: 5,
+        henn_samples: 32, ckpt_every: 3}
+grid:
+  seed: [0, 1]
+variants:
+  - {algo: local_only, lr: [0.5, 1.0]}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: [0.5, 1.0], safeguard: none}
+  - {algo: frco_pc, zeta: 1.0, safeguard: [gate, backtrack]}
+  - {algo: frco, matched_zeta: [0.5]}
+  - {algo: [tier_fedavg, fml, feddf, fedmd, dsfl, ktpfl, fedhenn, fd, fedproto, fedgh, fedtgp]}
+  - {algo: [frco, fedmd], participation: 0.5}
+  - {algo: [frco, frco_pc], safeguard: gate, byzantine_frac: 0.2}

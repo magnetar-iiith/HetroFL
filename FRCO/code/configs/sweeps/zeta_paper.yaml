@@ -1,0 +1,12 @@
+# Coarser zeta sweep on the paper architectures.
+name: zeta_paper
+fixed: {tiers: paper, num_rounds: 200, dataset: CIFAR10}
+grid:
+  alpha: [0.1, 0.5]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: [0.5, 0.9, 1.0], safeguard: none}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco, matched_zeta: [0.5, 0.9]}

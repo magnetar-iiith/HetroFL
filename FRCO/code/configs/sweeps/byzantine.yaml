@@ -1,0 +1,14 @@
+# Robustness to malicious clients (Corollary 2: with the safeguard every honest client keeps
+# solo progress for ANY broadcast target). Metrics/PG are computed on honest clients.
+name: byzantine
+fixed: {tiers: small, feature_dim: 64, dataset: CIFAR10, alpha: 0.5, num_rounds: 300}
+grid:
+  byzantine_frac: [0.0, 0.2, 0.4]
+  byzantine_mode: [noise, flip]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: 1.0, safeguard: [none, gate, backtrack]}
+  - {algo: frco_pc, zeta: 0.5, safeguard: none}
+  - {algo: [tier_fedavg, feddf, fedmd, dsfl, ktpfl, fd, fedproto, fedtgp]}

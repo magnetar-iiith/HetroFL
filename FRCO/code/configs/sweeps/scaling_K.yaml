@@ -1,0 +1,12 @@
+# Number of clients: fixed lambda vs fixed Gamma = K*lambda (Sec. 5.5 recommends lambda ~ 1/K).
+name: scaling_K
+fixed: {tiers: small, dataset: CIFAR10, alpha: 0.5, num_rounds: 300, tier_layout: cycle}
+grid:
+  num_clients: [5, 10, 20, 50]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco, lambda: 0.001}
+  - {algo: frco, Gamma: 0.01}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate, Gamma: 0.01}
+  - {algo: [feddf, fedmd, fedproto, fedtgp]}
