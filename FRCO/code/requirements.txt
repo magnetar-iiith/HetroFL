@@ -1,5 +1,8 @@
-torch>=2.13.0
-torchvision>=0.28.0
+torch>=2.1
+torchvision>=0.16
 numpy
-pyyaml
 pandas
+pyyaml
+matplotlib
+tabulate
+pytest

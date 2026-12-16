@@ -1,32 +1,103 @@
-# ==============================
-# FRCO Default Configuration
-# ==============================
+# ============================================================================
+# FRCO / FRCO-PC and baselines: default configuration  (units follow the v5 draft)
+# ============================================================================
+algo: frco      # frco | frco_pc | local_only | tier_fedavg | fml | feddf | fedmd | dsfl |
+                # ktpfl | fedhenn | fd | fedproto | fedgh | fedtgp
+seed: 0
 
-# Dataset
-dataset: "CIFAR10"         # CIFAR10 or CIFAR100
-
-# Federation
+# ---- data -------------------------------------------------------------------
+dataset: CIFAR10           # CIFAR10 | CIFAR100 | FAKE (smoke tests only)
+data_root: ./data_cache
+data_on_device: true       # keep uint8 images on the GPU; augmentation runs on the GPU
+augment: true
 num_clients: 10
-alpha: 0.5                 # Dirichlet non-IID parameter (lower = more heterogeneous)
+partition: dirichlet       # dirichlet | shards (pathological) | iid
+alpha: 0.5                 # Dirichlet label skew (smaller = more heterogeneous)
+shards_per_client: 2
+min_samples: 20
+n_eval_local: 512          # fixed per-client subset on which R_i(theta_i^t) is tracked
 
-# Training
-batch_size: 128
-num_rounds: 100
-E: 5                       # Local SGD steps per round
-lr: 0.01
+# ---- reference / public set A ----------------------------------------------------
+m: 500
+ref_source: train_holdout  # train_holdout | test (legacy) | CIFAR10 / CIFAR100 (OOD) | noise
+ref_bn_mode: batch         # phi_i on A: BN uses A's batch stats, running stats frozen | eval
+ref_batch_size: 0          # 0 = full A in every consensus gradient (paper); >0 = unbiased subsample
+public_per_round: 0        # FedDF/FedMD/DS-FL/KT-pFL: public samples used per round (0 = all of A)
 
-# FRCO-specific
-lambda: 1.0                # Consensus regularization weight
-m: 500                     # Reference set size |A|
+# ---- models -------------------------------------------------------------------
+tiers: paper               # paper (ResNet18/MobileNetV2/ShuffleNetV2) | small (3 CNNs) | comma list
+tier_layout: blocks        # blocks | cycle
+cifar_stem: true
+feature_dim: 0             # >0: common feature width (needed by fedgh/fedtgp; global FedProto)
 
-# FedDF-specific
-distill_epochs: 5
-distill_lr: 0.01
-temperature: 3.0
+# ---- federation ------------------------------------------------------------------
+participation: 1.0         # fraction of clients active per round
+byzantine_frac: 0.0        # fraction of malicious clients (excluded from 'honest' metrics)
+byzantine_mode: noise      # noise | negate (corrupt every upload) | flip (label-flipped data)
+byzantine_scale: 1.0
 
-# FedProto-specific
-proto_weight: 1.0
+# ---- optimisation (Algorithm 1) -------------------------------------------------
+num_rounds: 200
+E: 5                       # local steps per round
+batch_size: 64
+lr: 0.2                    # eta. Effective risk step is eta/K for every method.
+momentum: 0.0              # paper analyses plain SGD
+max_update_norm: 0.0       # >0 clips ||d|| per step (off; not covered by the analysis)
+weight_decay: 5.0e-4       # treated as part of R_i
+warmup_rounds: 0           # theta_i^0 by local training (shared, cached across algorithms)
 
-# Output
-results_dir: "results"
-algo: "frco"
+# ---- FRCO objective -----------------------------------------------------------
+lambda: 0.001              # (lambda/2)||phi_i - psi||_F^2 summed over A x C (= 0.5 in the old /m units)
+penalty_reduction: sum     # sum (paper) | mean
+upload: params             # params (Alg. 1, v5) | predictions (FRCO-P) -- accounting only
+
+# ---- FRCO-PC ----------------------------------------------------------------------
+zeta: 1.0
+safeguard: none            # none | gate | lipschitz | backtrack
+L_R: 0.0
+proj_source: minibatch     # minibatch | ema
+proj_ema_beta: 0.9
+
+# ---- baselines ---------------------------------------------------------------------
+temperature: 3.0           # FedDF, KT-pFL
+distill_steps: 20          # FedDF / FedMD / DS-FL / KT-pFL public-data steps per round
+distill_lr: 1.0e-3
+distill_batch_size: 128
+feddf_mode: group_avg      # group_avg | client_kd
+fedmd_loss: l1
+era_temperature: 0.1       # DS-FL
+ktpfl_steps: 50
+ktpfl_lr: 0.05
+ktpfl_rho: 0.1
+henn_weight: 1.0           # FedHeNN
+henn_samples: 256
+fd_weight: 1.0             # FD
+proto_weight: 1.0          # FedProto
+gh_steps: 50               # FedGH
+gh_lr: 0.01
+tgp_weight: 1.0            # FedTGP
+tgp_steps: 100
+tgp_lr: 0.1
+tgp_margin_cap: 100.0
+fml_meme_arch: cnn_s       # FML
+fml_alpha: 0.5
+fml_beta: 0.5
+
+# ---- logging, dumps, checkpoints -------------------------------------------------
+eval_every: 1              # local risks, consensus metrics (cheap)
+test_every: 5              # test metrics + raw dumps (confusion, calibration, predictions)
+grad_norm_every: 5         # ||grad Lt||^2, cos(u_i, w_i) at round boundaries
+track_grad_norm: true
+dump_test_preds: true      # per-client test predictions + confidences at every test round
+dump_phi_every: 0          # predictions on A (fp16); 0 = at every test round
+dump_logits_every: 0       # full per-client test logits (fp16); 0 = only at the final round
+dump_final_logits: true
+ckpt_every: 5              # rolling checkpoint ckpt/latest.pt (atomic) for resuming
+keep_milestones: []        # e.g. [50, 100, 150]: extra fp16 model snapshots
+save_final_models: true
+fsync: true
+resume: true
+results_dir: results
+cache_dir: cache
+device: auto
+deterministic: false

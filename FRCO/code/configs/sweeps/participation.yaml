@@ -1,0 +1,12 @@
+# Partial participation (not covered by the analysis; reviewers usually ask).
+name: participation
+fixed: {tiers: small, feature_dim: 64, dataset: CIFAR10, alpha: 0.5, num_rounds: 400, num_clients: 20}
+grid:
+  participation: [0.2, 0.5, 1.0]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco_pc, zeta: 0.5, safeguard: none}
+  - {algo: [tier_fedavg, fml, feddf, fedmd, dsfl, fedproto, fedtgp]}

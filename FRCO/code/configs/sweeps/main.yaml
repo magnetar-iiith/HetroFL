@@ -1,0 +1,26 @@
+# MAIN TABLE: every method, paper architectures, convergence + PG + accuracy + cost.
+# feature_dim=128 gives all methods the same architectures and lets FedProto/FedGH/FedTGP
+# share feature-space objects (as in HtFLlib). 2 datasets x 2 alphas x 3 seeds x 18 = 216 runs.
+name: main
+fixed: {tiers: paper, feature_dim: 128, num_rounds: 200, test_every: 5, keep_milestones: [100]}
+grid:
+  dataset: [CIFAR10, CIFAR100]
+  alpha: [0.1, 0.5]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only, lr: [0.2, 0.5, 1.0]}           # matched (0.2) + tuned-solo candidates
+  - {algo: frco}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco_pc, zeta: 1.0, safeguard: backtrack}
+  - {algo: frco_pc, zeta: 0.5, safeguard: none}
+  - {algo: tier_fedavg}
+  - {algo: fml}
+  - {algo: feddf}
+  - {algo: fedmd}
+  - {algo: dsfl}
+  - {algo: ktpfl}
+  - {algo: fedhenn}
+  - {algo: fd}
+  - {algo: fedproto}
+  - {algo: fedgh}
+  - {algo: fedtgp}

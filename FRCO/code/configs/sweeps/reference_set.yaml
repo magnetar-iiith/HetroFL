@@ -1,0 +1,13 @@
+# The reference set as a design variable (Prop 3 / Thm 6: soft directions must be visible on A).
+# In-distribution vs out-of-distribution (CIFAR-100 images for CIFAR-10 clients) vs noise; size m.
+name: reference_set
+fixed: {tiers: small, dataset: CIFAR10, alpha: 0.5, num_rounds: 300}
+grid:
+  ref_source: [train_holdout, CIFAR100, noise]
+  m: [100, 500, 2000]
+  seed: [0, 1, 2]
+variants:
+  - {algo: local_only}
+  - {algo: frco}
+  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: [feddf, fedmd, dsfl, ktpfl, fedhenn]}
