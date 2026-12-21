@@ -8,5 +8,5 @@ variants:
   - {algo: local_only}
   - {algo: frco}
   - {algo: frco_pc, zeta: [0.5, 0.9, 1.0], safeguard: none}
-  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco_pc, zeta: 1.0, safeguard: certified}
   - {algo: frco, matched_zeta: [0.5, 0.9]}

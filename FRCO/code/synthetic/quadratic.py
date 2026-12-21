@@ -314,7 +314,7 @@ def run_frco_pc(pop, lam, eta, E, T, zeta=0.0, safeguard="none", sigma=0.0, seed
                     if w2 > 0:
                         if safeguard == "gate":
                             al = 1.0 if a_ > 0 else 0.0
-                        else:   # lipschitz, the certified rule (eq. alphabar)
+                        else:   # certified, the certified rule (eq. alphabar)
                             Le = L_R * eta
                             al = min(1.0, max(0.0, (K - Le) * a_ / (Le * w2)))
                         w = al * w

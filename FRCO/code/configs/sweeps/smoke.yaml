@@ -9,8 +9,8 @@ variants:
   - {algo: local_only, lr: [0.5, 1.0]}
   - {algo: frco}
   - {algo: frco_pc, zeta: [0.5, 1.0], safeguard: none}
-  - {algo: frco_pc, zeta: 1.0, safeguard: [gate, backtrack]}
+  - {algo: frco_pc, zeta: 1.0, safeguard: [certified, gate, backtrack]}
   - {algo: frco, matched_zeta: [0.5]}
   - {algo: [tier_fedavg, fml, feddf, fedmd, dsfl, ktpfl, fedhenn, fd, fedproto, fedgh, fedtgp]}
   - {algo: [frco, fedmd], participation: 0.5}
-  - {algo: [frco, frco_pc], safeguard: gate, byzantine_frac: 0.2}
+  - {algo: [frco, frco_pc], safeguard: certified, byzantine_frac: 0.2}
