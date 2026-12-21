@@ -84,6 +84,19 @@ class FRCO(FLAlgorithm):
         self.L_R_safety = float(c.get("L_R_safety", 2.0))
         self.L_R_track = c.get("L_R_track", "max")        # max (conservative) | last
         self.hv = [None] * self.K
+        # ---- step-size rule: the analysis needs eta <= 1/beta, beta = L_R/K + lam L_phi^2
+        # (Lemma 3). The risk part is handled like every other method (same nominal lr); the
+        # rule bounds the consensus part: eta_i = min(lr, lr_safety / (lam L_phi,i^2)).
+        # auto_client: per client (v5, "Fair step sizes"); auto_common: one eta = min_i.
+        self.lr_rule = c.get("lr_rule", "auto_client")
+        if self.lr_rule not in ("fixed", "auto_client", "auto_common"):
+            raise ValueError(f"unknown lr_rule {self.lr_rule}")
+        self.lr_safety = float(c.get("lr_safety", 0.5))
+        self.beta_every = int(c.get("beta_every", 5))
+        self.beta_iters = int(c.get("beta_iters", 5))
+        self.beta_ref = int(c.get("beta_ref_samples", 128))
+        self.beta_i = np.zeros(self.K)
+        self.bv = [None] * self.K
         self.ref_bs = int(c.get("ref_batch_size", 0) or 0)       # 0 = full A
         self.proj_source = c.get("proj_source", "minibatch")     # or "ema"
         self.ema_beta = float(c.get("proj_ema_beta", 0.9))
@@ -94,13 +107,65 @@ class FRCO(FLAlgorithm):
 
     # ---------------------------------------------------------- checkpoint state
     def extra_state(self):
-        return dict(ema_u=self.ema_u, comm_pred_alt=self.comm_pred_alt, L_R_i=self.L_R_i, hv=self.hv)
+        return dict(ema_u=self.ema_u, comm_pred_alt=self.comm_pred_alt, L_R_i=self.L_R_i, hv=self.hv,
+                    beta_i=self.beta_i, bv=self.bv)
 
     def load_extra_state(self, st):
         self.ema_u = st.get("ema_u", self.ema_u)
         self.comm_pred_alt = st.get("comm_pred_alt", 0.0)
         self.L_R_i = st.get("L_R_i", self.L_R_i)
         self.hv = st.get("hv", self.hv)
+        self.beta_i = st.get("beta_i", self.beta_i)
+        self.bv = st.get("bv", self.bv)
+
+    # ------------------------------------------------------ beta estimation
+    def estimate_beta(self, i, t, psi):
+        """Top |eigenvalue| of the Hessian of the consensus term (lam/2)||phi_i - psi||^2, i.e.
+        the curvature lam * L_phi^2 that the coupling adds to client i's objective, by
+        warm-started power iteration. The penalty is evaluated on `beta_ref_samples` points
+        of A and rescaled by m/|S|. The risk curvature is not included: every method,
+        including Solo, takes the same nominal step on the risk."""
+        model, params = self.models[i], self.params[i]
+        gen = torch.Generator().manual_seed(_seed(self.cfg["seed"], i, t, 88))
+        n = min(self.beta_ref, self.m)
+        idx = torch.randperm(self.m, generator=gen)[:n].to(self.device)
+        with ref_mode(model, "batch"):
+            diff = model(self.ref[idx]) - psi[idx]
+            obj = 0.5 * self.lam * self.penalty_scale() * (self.m / n) * (diff ** 2).sum()
+            g = torch.autograd.grad(obj, params, create_graph=True)
+            gf = torch.cat([q.reshape(-1) for q in g])
+            v = self.bv[i]
+            if v is None:
+                v = torch.randn(gf.shape, generator=gen).to(gf.device)
+            v = v / (v.norm() + 1e-12)
+            ev = 0.0
+            for k in range(self.beta_iters):
+                last = k == self.beta_iters - 1
+                hv = torch.cat([q.reshape(-1) for q in
+                                torch.autograd.grad(gf @ v, params, retain_graph=not last)])
+                ev = float(v @ hv)
+                v = hv / (hv.norm() + 1e-12)
+        self.bv[i] = v.detach()
+        self.count(i, n * (self.beta_iters + 1), 2 * n * self.beta_iters)
+        self.beta_i[i] = max(self.beta_i[i], abs(ev))                     # running max
+        return abs(ev)
+
+    def update_steps(self, t, psi, clients):
+        if self.lr_rule == "fixed" or self.lam <= 0:
+            return
+        if not (t == 1 or t % self.beta_every == 0 or (self.beta_i[clients] == 0).any()):
+            return
+        with torch.enable_grad():
+            for i in clients:
+                est = self.estimate_beta(i, t, psi)
+                self.stat(i, beta_estimate=est)
+        # eta <= lr_safety / (lam L_phi^2). For zeta in (0,1) Thm 7's (1-zeta)/beta_zeta has the
+        # same consensus part, (1-zeta)/((1-zeta) lam L_phi^2), so no zeta factor is needed.
+        ok = self.beta_i > 0
+        bound = np.where(ok, self.lr_safety / np.maximum(self.beta_i, 1e-12), self.lr)
+        if self.lr_rule == "auto_common":
+            bound[:] = bound[ok].min() if ok.any() else self.lr
+        self.lr_i = np.minimum(self.lr, bound)
 
     # ------------------------------------------------------ L_R estimation
     def estimate_L_R(self, i, t):
@@ -148,11 +213,11 @@ class FRCO(FLAlgorithm):
     # --------------------------------------------------------- safeguard
     @torch.no_grad()
     def _trial_risk(self, i, x, y, direction):
-        add_flat_(self.params[i], direction, -self.lr)
+        add_flat_(self.params[i], direction, -self.lr_i[i])
         with ref_mode(self.models[i], "batch"):   # no running-stat updates
             val = F.cross_entropy(self.models[i](x), y).item()
         self.count(i, len(x), 0)
-        add_flat_(self.params[i], direction, self.lr)
+        add_flat_(self.params[i], direction, self.lr_i[i])
         return val
 
     def _alpha(self, i, x, y, u, w, a):
@@ -162,7 +227,7 @@ class FRCO(FLAlgorithm):
         if w2 == 0.0:
             return 1.0
         if self.safeguard == "certified":              # Algorithm 2, line 8
-            Le = self.L_R_i[i] * self.lr
+            Le = self.L_R_i[i] * self.lr_i[i]
             if Le <= 0:
                 return 1.0
             if self.K - Le <= 0:                        # eta > K / L_R: no certified bonus
@@ -197,6 +262,7 @@ class FRCO(FLAlgorithm):
             self.comm(up_floats=len(A) * mC, down_floats=len(A) * mC)
         self.comm_pred_alt += 4.0 * 2 * len(A) * mC          # FRCO-P accounting (same iterates)
         gen_ref = torch.Generator().manual_seed(self.cfg["seed"] * 7919 + t)
+        self.update_steps(t, psi, A)
         for i in A:
             if self.safeguard == "certified" and self.L_R_auto and \
                     (self.L_R_i[i] == 0 or t % self.L_R_every == 0):
@@ -230,7 +296,8 @@ class FRCO(FLAlgorithm):
                 self.stat(i, ce=ce, cos=uw / (un * wn + 1e-12), conflict=float(uw < 0),
                           u_norm=un, w_norm=wn, d_norm=d.norm().item(), alpha=alpha,
                           removed=removed, w_over_u=wn / (un + 1e-12),
-                          alpha_lt1=float(alpha < 1.0), L_R=float(self.L_R_i[i]))
+                          alpha_lt1=float(alpha < 1.0), L_R=float(self.L_R_i[i]),
+                          lr_i=float(self.lr_i[i]), beta_i=float(self.beta_i[i]))
 
 
 class FRCOPC(FRCO):

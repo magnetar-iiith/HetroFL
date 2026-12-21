@@ -6,7 +6,7 @@ grid:
   seed: [0, 1, 2]
 variants:
   - {algo: local_only}
-  - {algo: frco, lambda: 0.001}
-  - {algo: frco, Gamma: 0.01}
-  - {algo: frco_pc, zeta: 1.0, safeguard: certified, Gamma: 0.01}
+  - {algo: frco, lambda: 0.00001}
+  - {algo: frco, Gamma: 0.0001}
+  - {algo: frco_pc, zeta: 1.0, safeguard: certified, Gamma: 0.0001}
   - {algo: [feddf, fedmd, fedproto, fedtgp]}

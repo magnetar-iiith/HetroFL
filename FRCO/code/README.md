@@ -145,6 +145,31 @@ max_i T_solo,i / max_i T_alg,i. Horizon and log-linear exponent ratios serve as 
 | `certified` safeguard (Alg. 2 line 8, true L_R) | never increases any client's risk, even under adversarial targets (Cor 2); the `gate` ablation does not have this property |
 | stochastic gradients, ζ > 0 | the error floor plateaus (Prop 4); an EMA projection removes most of the plateau |
 
+## Step size (why a fixed lr diverges)
+
+FRCO's analysis needs η ≤ 1/β with β = L_R/K + λL_φ² (Lemma 3), and η ≤ (1−ζ)/β_ζ for
+FRCO-PC with ζ ∈ (0, 1) (Thm 7). The penalty is summed over m = 500 reference points, so
+L_φ² is large. Measured at initialisation with λ = 10⁻³, λL_φ² is about 180 (ResNet-18),
+230 (ShuffleNetV2) and 1400 (MobileNetV2). A fixed lr = 0.2 is therefore 35–280× too large and
+diverges in the first round.
+
+`lr_rule: auto_client` (default) bounds the step for the curvature the coupling adds. Every
+`beta_every` rounds it estimates c_i = λL_φ,i² (top eigenvalue of the consensus term's
+Hessian, by power iteration on `beta_ref_samples` points of A, running max) and sets
+η_i = min(lr, lr_safety / c_i). The risk curvature L_R/K is not included: Solo and every
+baseline train at the nominal lr without an L_R-based limit, and FRCO is treated the same on
+its risk. For ζ ∈ (0, 1) the consensus part of Theorem 7's (1−ζ)/β_ζ is the same bound. v5's
+"Fair step sizes" paragraph allows per-client steps; `auto_common` uses one η = min_i η_i, as in
+Algorithm 1 as written, and `fixed` disables the rule. η_i and c_i (`lr_i`, `beta_i`) are
+logged per client.
+
+The default λ is now 10⁻⁵ (summed units), which leaves ResNet-18 and ShuffleNetV2 at the full
+nominal step and MobileNetV2 at about 0.03. At λ = 10⁻³ MobileNetV2's allowed step is so small
+(≈ 3·10⁻⁴) that it barely trains. Choose λ with `calibrate.yaml`, which logs which λ
+leaves a usable step for every architecture. Under the matched comparison, Solo trains at the
+nominal lr while FRCO clients may take smaller steps: that is the price of coupling noted in
+Remark 6(i). The tuned-solo PG is unaffected.
+
 ## The safeguard (Algorithm 2, line 8)
 
 `safeguard: certified` is the paper's rule, α = min{1, α*} with
@@ -164,8 +189,8 @@ increases client risk under adversarial targets.
 
 ## Defaults and caveats
 
-* `lr = 0.2` and `λ = 0.001` (summed penalty) are conservative but were not tuned on CIFAR
-  here. Run `calibrate.yaml` first. Runs whose iterates become non-finite stop and are marked
+* `lr = 0.2` (nominal) and `λ = 10⁻⁵` (summed penalty) were not tuned on CIFAR here. Run
+  `calibrate.yaml` first. Runs whose iterates become non-finite stop and are marked
   `diverged`.
 * PG on deep nets is an empirical proxy: the curves are not geometric. Report several ρ and
   the horizon estimator.

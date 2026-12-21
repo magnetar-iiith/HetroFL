@@ -107,6 +107,7 @@ class _Stub:
     def __init__(self, K, lr, L_R, safeguard="certified"):
         import numpy as np
         self.K, self.lr, self.safeguard = K, lr, safeguard
+        self.lr_i = np.full(1, lr)
         self.L_R_i = np.full(1, L_R)
 
     def stat(self, i, **kw):
@@ -200,3 +201,15 @@ def test_certified_run_logs_L_R(tmp_path):
     rows = [json.loads(l) for f in glob.glob(str(tmp_path / "*" / "steps.jsonl")) for l in open(f)]
     assert rows and all(r["L_R"] > 0 for r in rows)
     assert any("L_R_estimate" in r for r in rows)
+
+
+def test_auto_step_rule_caps_eta(tmp_path):
+    """lr_rule auto_client: eta_i = min(lr, lr_safety/beta_i) and is logged per client."""
+    import glob, json
+    cfg = _tiny_cfg("frco", num_rounds=2, lr=5.0, beta_every=1, **{"lambda": 0.05})
+    _final_params(cfg, tmp_path)
+    rows = [json.loads(l) for f in glob.glob(str(tmp_path / "*" / "steps.jsonl")) for l in open(f)]
+    assert rows
+    for r in rows:
+        assert r["beta_i"] > 0
+        assert abs(r["lr_i"] - min(5.0, 0.5 / r["beta_i"])) < 1e-9 * max(1.0, r["lr_i"])
