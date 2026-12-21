@@ -53,8 +53,13 @@ upload: params             # params (Alg. 1, v5) | predictions (FRCO-P) -- accou
 
 # ---- FRCO-PC ----------------------------------------------------------------------
 zeta: 1.0
-safeguard: none            # none | gate | lipschitz | backtrack
-L_R: 0.0
+safeguard: none            # zeta=1 only. certified = Algorithm 2 line 8, alpha = min{1, alpha*}
+                           # (alias: lipschitz). Ablations: gate (alpha in {0,1}), backtrack.
+L_R: auto                  # smoothness constant of R_i for the certified rule; auto = estimate
+L_R_every: 1               # rounds between Hessian power-iteration estimates (auto)
+L_R_iters: 5               # power-iteration steps (warm-started across rounds)
+L_R_safety: 2.0            # estimate multiplied by this factor
+L_R_track: max             # max (running max, conservative) | last
 proj_source: minibatch     # minibatch | ema
 proj_ema_beta: 0.9
 

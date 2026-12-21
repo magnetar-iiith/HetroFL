@@ -1,5 +1,5 @@
 # Coupling strength: Thm 6 predicts a window of Gamma = K*lambda with PG > 1 for FRCO;
-# FRCO-PC with the gate should not fall below solo for any lambda.
+# FRCO-PC with the paper's safeguard should not fall below solo for any lambda.
 name: lambda
 fixed: {tiers: small, dataset: CIFAR10, num_rounds: 300}
 grid:
@@ -8,5 +8,5 @@ grid:
 variants:
   - {algo: local_only}
   - {algo: frco, lambda: [0.0001, 0.0003, 0.001, 0.003, 0.01]}
-  - {algo: frco_pc, zeta: 1.0, safeguard: gate, lambda: [0.0001, 0.0003, 0.001, 0.003, 0.01]}
+  - {algo: frco_pc, zeta: 1.0, safeguard: certified, lambda: [0.0001, 0.0003, 0.001, 0.003, 0.01]}
   - {algo: frco_pc, zeta: 0.5, safeguard: none, lambda: [0.0001, 0.0003, 0.001, 0.003, 0.01]}

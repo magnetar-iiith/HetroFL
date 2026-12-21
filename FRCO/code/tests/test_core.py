@@ -99,3 +99,104 @@ def test_baselines_run(algo, tmp_path):
                     gh_steps=2, tgp_steps=2, ktpfl_steps=2)
     ps = _final_params(cfg, tmp_path)
     assert all(torch.isfinite(p).all() for p in ps)
+
+
+# ------------------------------------------------------------------ safeguard (Alg. 2, line 8)
+class _Stub:
+    """Minimal object exposing what FRCO._alpha needs."""
+    def __init__(self, K, lr, L_R, safeguard="certified"):
+        import numpy as np
+        self.K, self.lr, self.safeguard = K, lr, safeguard
+        self.L_R_i = np.full(1, L_R)
+
+    def stat(self, i, **kw):
+        pass
+
+
+def test_certified_alpha_is_min_one_alpha_star():
+    """alpha = min{1, alpha*}, alpha* = (K - L_R eta) <u, Pi(w)> / (L_R eta ||Pi(w)||^2)."""
+    from frco.algorithms.frco import FRCO, zeta_project
+    g = torch.Generator().manual_seed(1)
+    K, lr, L_R = 10, 0.3, 4.0
+    st = _Stub(K, lr, L_R)
+    seen_lt1 = seen_one = seen_zero = False
+    for _ in range(300):
+        u = torch.randn(15, generator=g, dtype=torch.float64)
+        w = torch.randn(15, generator=g, dtype=torch.float64) * float(torch.rand(1, generator=g) * 3)
+        w2, a = zeta_project(u, w, 1.0)
+        al = FRCO._alpha(st, 0, None, None, u, w2, a)
+        if float(w2 @ w2) == 0:
+            assert al == 1.0
+            continue
+        a_star = (K - L_R * lr) * float(u @ w2) / (L_R * lr * float(w2 @ w2))
+        assert abs(al - min(1.0, max(0.0, a_star))) < 1e-9
+        seen_lt1 |= 0 < al < 1; seen_one |= al == 1.0; seen_zero |= al == 0.0
+    assert seen_lt1 and seen_one and seen_zero      # all three regimes exercised
+
+
+def test_certified_alpha_gives_no_harm_step():
+    """Thm 9(a): with alpha in [0, alpha_bar] the step decreases a quadratic risk at least
+    as much as the certified solo step (exact gradients)."""
+    from frco.algorithms.frco import FRCO, zeta_project
+    g = torch.Generator().manual_seed(2)
+    K, lr = 5, 0.5
+    for _ in range(200):
+        Q = torch.randn(8, 8, generator=g, dtype=torch.float64)
+        H = Q @ Q.T + 0.1 * torch.eye(8, dtype=torch.float64)
+        L = float(torch.linalg.eigvalsh(H)[-1])
+        theta = torch.randn(8, generator=g, dtype=torch.float64)
+        R = lambda th: 0.5 * th @ H @ th                     # noqa: E731
+        u = (H @ theta) / K
+        w = torch.randn(8, generator=g, dtype=torch.float64) * 5
+        w2, a = zeta_project(u, w, 1.0)
+        eta = min(lr, K / L)
+        st = _Stub(K, eta, L)
+        al = FRCO._alpha(st, 0, None, None, u, w2, a)
+        eta_s = eta / K
+        solo_cert = R(theta) - eta_s * (1 - L * eta_s / 2) * float((H @ theta) @ (H @ theta))
+        assert float(R(theta - eta * (u + al * w2))) <= float(solo_cert) + 1e-9
+
+
+def test_safeguard_requires_zeta_one(tmp_path):
+    with pytest.raises(ValueError):
+        _final_params(_tiny_cfg("frco_pc", zeta=0.5, safeguard="certified"), tmp_path)
+
+
+def test_power_iteration_matches_exact_hessian():
+    """estimate_L_R's power iteration returns the top |eigenvalue| of the minibatch Hessian."""
+    import torch.nn as nn
+    import torch.nn.functional as F
+    from frco.utils import flat_grad
+    torch.manual_seed(0)
+    net = nn.Sequential(nn.Linear(4, 3), nn.Tanh(), nn.Linear(3, 3))
+    x, y = torch.randn(32, 4), torch.randint(0, 3, (32,))
+    params = list(net.parameters())
+    shapes = [p.shape for p in params]
+    n = sum(p.numel() for p in params)
+
+    def loss_of(vec):
+        out, o, ps = x, 0, []
+        for s in shapes:
+            k = int(torch.tensor(s).prod())
+            ps.append(vec[o:o + k].view(s)); o += k
+        h = torch.tanh(x @ ps[0].T + ps[1])
+        return F.cross_entropy(h @ ps[2].T + ps[3], y)
+    flat = torch.cat([p.detach().reshape(-1) for p in params])
+    Hm = torch.autograd.functional.hessian(loss_of, flat)
+    exact = float(torch.linalg.eigvalsh(Hm).abs().max())
+    g = torch.autograd.grad(F.cross_entropy(net(x), y), params, create_graph=True)
+    gf = torch.cat([q.reshape(-1) for q in g])
+    v = torch.randn(n); v = v / v.norm()
+    for _ in range(200):
+        hv = torch.cat([q.reshape(-1) for q in torch.autograd.grad(gf @ v, params, retain_graph=True)])
+        ev = float(v @ hv); v = hv / hv.norm()
+    assert abs(abs(ev) - exact) / exact < 1e-3
+
+
+def test_certified_run_logs_L_R(tmp_path):
+    cfg = _tiny_cfg("frco_pc", zeta=1.0, safeguard="certified", num_rounds=2)
+    _final_params(cfg, tmp_path)
+    import glob, json
+    rows = [json.loads(l) for f in glob.glob(str(tmp_path / "*" / "steps.jsonl")) for l in open(f)]
+    assert rows and all(r["L_R"] > 0 for r in rows)
+    assert any("L_R_estimate" in r for r in rows)

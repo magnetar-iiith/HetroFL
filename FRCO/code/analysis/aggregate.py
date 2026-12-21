@@ -589,7 +589,7 @@ def plot_zeta(rr, out, rho, solo="matched"):
                 g = d.groupby("zeta")[k]
                 ax.errorbar(g.mean().index, g.mean().values, yerr=g.std().fillna(0).values, color=c, ls=ls,
                             marker=mk, ms=5, capsize=2, label=lab)
-            sty = {"gate": ("#6a4ce2", "D"), "backtrack": ("#ec4647", "v"), "lipschitz": ("#00b894", "^"),
+            sty = {"gate": ("#6a4ce2", "D"), "backtrack": ("#ec4647", "v"), "certified": ("#00b894", "^"),
                    "none": ("#008a17", "s")}
             o = sel(other)
             if k in o:

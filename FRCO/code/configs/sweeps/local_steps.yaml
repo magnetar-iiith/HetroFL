@@ -7,6 +7,6 @@ grid:
 variants:
   - {algo: local_only}
   - {algo: frco}
-  - {algo: frco_pc, zeta: 1.0, safeguard: gate}
+  - {algo: frco_pc, zeta: 1.0, safeguard: certified}
   - {algo: frco_pc, zeta: 0.5, safeguard: none}
   - {algo: [feddf, fedmd, fedproto]}

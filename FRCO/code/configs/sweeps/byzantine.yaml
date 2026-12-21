@@ -9,6 +9,6 @@ grid:
 variants:
   - {algo: local_only}
   - {algo: frco}
-  - {algo: frco_pc, zeta: 1.0, safeguard: [none, gate, backtrack]}
+  - {algo: frco_pc, zeta: 1.0, safeguard: [none, certified, gate, backtrack]}
   - {algo: frco_pc, zeta: 0.5, safeguard: none}
   - {algo: [tier_fedavg, feddf, fedmd, dsfl, ktpfl, fd, fedproto, fedtgp]}

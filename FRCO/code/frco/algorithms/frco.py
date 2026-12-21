@@ -13,17 +13,28 @@ Round t
                FRCO-PC : if <w,u> < 0:  w <- w - zeta <w,u>/||u||^2 u   (one-sided surgery)
                          if safeguard:  w <- alpha w                   (eq. alphabar)
                          d = u + w
-Safeguard modes (only used if `safeguard != none`; the paper defines it for zeta=1):
-  lipschitz : alpha = min{1, alpha*},  alpha* = (K - L_R eta) <u,w> / (L_R eta ||w||^2)
-              -- the certified rule of Theorem 9; needs `L_R`.
-  gate      : alpha = 1 if <u,w> > 0 else 0   (limit L_R -> 0 of the rule above;
-              Remark 6(ii): "the certified algorithm gates the consensus").
+Safeguard (Algorithm 2, line 8; applied only when zeta = 1, as in the paper):
+  certified : THE PAPER'S RULE.  alpha = min{1, alpha*} with
+              alpha* = (K - L_R eta) <u, Pi_u(w)> / (L_R eta ||Pi_u(w)||^2)
+              (alpha* = inf if Pi_u(w) = 0). Certified by Theorem 9 / Corollary 2 when L_R
+              is the true smoothness constant and gradients are exact.
+              `L_R: <number>` uses a given constant; `L_R: auto` estimates it per client by
+              Hessian power iteration on a minibatch (largest |eigenvalue| of the minibatch
+              risk Hessian, times `L_R_safety`, running max over the run). With an estimated
+              L_R the rule is the paper's, but the certificate is not guaranteed.
+              `lipschitz` is accepted as an alias.
+Ablations (NOT the paper's rule):
+  gate      : alpha = 1 if <u, Pi_u(w)> > 0 else 0, i.e. the limit L_R -> 0 of the rule
+              above. Keeps the on/off pattern but not the scaling; not certified (in the
+              quadratic suite it increases client risk under adversarial targets).
   backtrack : largest alpha in {1,1/2,1/4,1/8,0} whose step does not increase the
               minibatch risk beyond that of the solo step (Remark 6(iii)).
 """
+import numpy as np
 import torch
 import torch.nn.functional as F
 
+from ..data import _seed
 from ..utils import add_flat_, flat_grad, ref_mode
 from .base import FLAlgorithm
 
@@ -58,22 +69,66 @@ class FRCO(FLAlgorithm):
         self.safeguard = c.get("safeguard", "none") if self.name == "frco_pc" else "none"
         if self.name == "frco":
             self.zeta = 0.0
-        self.L_R = float(c.get("L_R", 0.0) or 0.0)
+        if self.safeguard == "lipschitz":
+            self.safeguard = "certified"
+        if self.safeguard not in ("none", "certified", "gate", "backtrack"):
+            raise ValueError(f"unknown safeguard {self.safeguard}")
+        if self.safeguard != "none" and self.zeta != 1.0:
+            raise ValueError("Algorithm 2 applies the safeguard only with zeta = 1 "
+                             f"(got zeta={self.zeta}, safeguard={self.safeguard})")
+        lr_cfg = c.get("L_R", "auto")
+        self.L_R_auto = str(lr_cfg).lower() == "auto"
+        self.L_R_i = np.full(self.K, 0.0 if self.L_R_auto else float(lr_cfg))
+        self.L_R_every = int(c.get("L_R_every", 1))
+        self.L_R_iters = int(c.get("L_R_iters", 5))
+        self.L_R_safety = float(c.get("L_R_safety", 2.0))
+        self.L_R_track = c.get("L_R_track", "max")        # max (conservative) | last
+        self.hv = [None] * self.K
         self.ref_bs = int(c.get("ref_batch_size", 0) or 0)       # 0 = full A
         self.proj_source = c.get("proj_source", "minibatch")     # or "ema"
         self.ema_beta = float(c.get("proj_ema_beta", 0.9))
         self.ema_u = [None] * self.K
         self.comm_pred_alt = 0.0
-        if self.safeguard == "lipschitz" and self.L_R <= 0:
-            raise ValueError("safeguard=lipschitz needs L_R > 0")
+        if self.safeguard == "certified" and not self.L_R_auto and self.L_R_i[0] <= 0:
+            raise ValueError("safeguard=certified needs L_R > 0 or L_R: auto")
 
     # ---------------------------------------------------------- checkpoint state
     def extra_state(self):
-        return dict(ema_u=self.ema_u, comm_pred_alt=self.comm_pred_alt)
+        return dict(ema_u=self.ema_u, comm_pred_alt=self.comm_pred_alt, L_R_i=self.L_R_i, hv=self.hv)
 
     def load_extra_state(self, st):
         self.ema_u = st.get("ema_u", self.ema_u)
         self.comm_pred_alt = st.get("comm_pred_alt", 0.0)
+        self.L_R_i = st.get("L_R_i", self.L_R_i)
+        self.hv = st.get("hv", self.hv)
+
+    # ------------------------------------------------------ L_R estimation
+    def estimate_L_R(self, i, t):
+        """Largest |eigenvalue| of the minibatch Hessian of R_i (CE + wd/2 ||theta||^2) by
+        power iteration with Hessian-vector products, warm-started across rounds."""
+        model, params = self.models[i], self.params[i]
+        gen = torch.Generator().manual_seed(_seed(self.cfg["seed"], i, t, 77))
+        x, y = self.batch(i, gen)
+        with ref_mode(model, "batch"):                 # no dropout, no BN running-stat update
+            loss = F.cross_entropy(model(x), y)
+            g = torch.autograd.grad(loss, params, create_graph=True)
+            gflat = torch.cat([q.reshape(-1) for q in g])
+            v = self.hv[i]
+            if v is None:
+                v = torch.randn(gflat.shape, generator=gen).to(gflat.device)
+            v = v / (v.norm() + 1e-12)
+            ev = 0.0
+            for k in range(self.L_R_iters):
+                hv = flat_grad(gflat @ v, params) if k == self.L_R_iters - 1 else \
+                    torch.cat([q.reshape(-1) for q in torch.autograd.grad(gflat @ v, params,
+                                                                         retain_graph=True)])
+                ev = float(v @ hv)
+                v = hv / (hv.norm() + 1e-12)
+        self.hv[i] = v.detach()
+        self.count(i, len(x) * (self.L_R_iters + 1), 2 * len(x) * self.L_R_iters)
+        est = self.L_R_safety * (abs(ev) + self.wd)
+        self.L_R_i[i] = max(self.L_R_i[i], est) if self.L_R_track == "max" else est
+        return est
 
     # ------------------------------------------------------- consensus w
     def consensus_direction(self, i, psi, gen):
@@ -106,12 +161,17 @@ class FRCO(FLAlgorithm):
         w2 = (w @ w).item()
         if w2 == 0.0:
             return 1.0
-        if self.safeguard == "gate":
-            return 1.0 if a > 0 else 0.0
-        if self.safeguard == "lipschitz":
-            Le = self.L_R * self.lr
+        if self.safeguard == "certified":              # Algorithm 2, line 8
+            Le = self.L_R_i[i] * self.lr
+            if Le <= 0:
+                return 1.0
+            if self.K - Le <= 0:                        # eta > K / L_R: no certified bonus
+                self.stat(i, safeguard_infeasible=1.0)
+                return 0.0
             a_star = (self.K - Le) * a / (Le * w2)
             return float(min(1.0, max(0.0, a_star)))
+        if self.safeguard == "gate":                   # ablation: L_R -> 0 limit
+            return 1.0 if a > 0 else 0.0
         if self.safeguard == "backtrack":
             ref = self._trial_risk(i, x, y, u)
             for al in (1.0, 0.5, 0.25, 0.125):
@@ -138,6 +198,11 @@ class FRCO(FLAlgorithm):
         self.comm_pred_alt += 4.0 * 2 * len(A) * mC          # FRCO-P accounting (same iterates)
         gen_ref = torch.Generator().manual_seed(self.cfg["seed"] * 7919 + t)
         for i in A:
+            if self.safeguard == "certified" and self.L_R_auto and \
+                    (self.L_R_i[i] == 0 or t % self.L_R_every == 0):
+                with torch.enable_grad():
+                    est = self.estimate_L_R(i, t)
+                self.stat(i, L_R_estimate=est)
             gen = self.client_gen(i, t)
             for _ in range(self.E):
                 x, y = self.batch(i, gen)
@@ -164,7 +229,8 @@ class FRCO(FLAlgorithm):
                 self.step(i, d)
                 self.stat(i, ce=ce, cos=uw / (un * wn + 1e-12), conflict=float(uw < 0),
                           u_norm=un, w_norm=wn, d_norm=d.norm().item(), alpha=alpha,
-                          removed=removed, w_over_u=wn / (un + 1e-12))
+                          removed=removed, w_over_u=wn / (un + 1e-12),
+                          alpha_lt1=float(alpha < 1.0), L_R=float(self.L_R_i[i]))
 
 
 class FRCOPC(FRCO):

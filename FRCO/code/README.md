@@ -20,7 +20,7 @@ python -m synthetic.run_synthetic                           # exact checks of th
 | family | method | shares | reference |
 |---|---|---|---|
 | ours | `frco` | θ_i up (server evaluates φ_i on A), ψ down | Alg. 1 |
-| | `frco_pc` (ζ, safeguard none / gate / lipschitz / backtrack) | same | Alg. 2 |
+| | `frco_pc` (ζ; safeguard `none` / `certified` = Alg. 2 line 8, with ablations `gate` / `backtrack`) | same | Alg. 2 |
 | none | `local_only` | nothing; the solo reference of every PG | |
 | parameter sharing | `tier_fedavg` | FedAvg inside each architecture group | McMahan et al. 2017 |
 | | `fml` | a small shared "meme" model, mutual learning | Shen et al. 2020 |
@@ -55,10 +55,10 @@ don't fit the ResNet / MobileNet / ShuffleNet setting. They are not included.
 
 | sweep | runs | what it shows | claim it supports or tests |
 |---|---|---|---|
-| `main` | 216 | 18 configurations (14 methods; 3 FRCO-PC variants; solo at 3 step sizes) on CIFAR-10/100, α ∈ {0.1, 0.5}, 3 seeds | headline accuracy, convergence, PG (matched and tuned solo), fairness, comm/compute |
+| `main` | 228 | 19 configurations (14 methods; 4 FRCO-PC variants; solo at 3 step sizes) on CIFAR-10/100, α ∈ {0.1, 0.5}, 3 seeds | headline accuracy, convergence, PG (matched and tuned solo), fairness, comm/compute |
 | `pathological` | 90 | 2-classes-per-client shards and IID control | gains are not specific to Dirichlet skew; IID is the "nothing to learn" case (Prop 5a) |
 | `zeta`, `zeta_paper` | 108 + 48 | ζ ∈ [0, 1], safeguards, EMA projection, **FRCO at λ(1−ζ)** paired runs | Thm 7 (same endpoint), the transient benefit of projection (open question in §6.6), Prop 4 (projection bias) |
-| `lambda` | 96 | coupling strength for FRCO and FRCO-PC | Thm 6 window of beneficial coupling; Cor 2 (gate never below solo) |
+| `lambda` | 96 | coupling strength for FRCO and FRCO-PC | Thm 6 window of beneficial coupling; Cor 2 (safeguard never below solo) |
 | `scaling_K` | 96 | K ∈ {5, 10, 20, 50}, fixed λ vs fixed Γ = Kλ | §5.5: λ ∝ 1/K keeps the gain |
 | `local_steps` | 63 | E ∈ {1, 5, 20} | Remark 3 (finite optimal E, stale-target mismatch) |
 | `participation` | 99 | 20 clients, 20 / 50 / 100 % per round (solo clients also train only when sampled, so compute is matched) | practicality; not covered by the analysis |
@@ -142,8 +142,25 @@ max_i T_solo,i / max_i T_alg,i. Horizon and log-linear exponent ratios serve as 
 | scaling λ with 1/K | keeps the gain as K grows |
 | FRCO-PC(ζ) endpoint | converges to argmin L̃_{(1−ζ)λ} (Thm 7c) |
 | projection vs FRCO at λ(1−ζ) | projection reaches that same endpoint faster: joint PG 10.9 vs 5.4–6.2 at ζ = 0.5 |
-| `lipschitz` safeguard | never increases any client's risk, even under adversarial targets (Cor 2); `gate` does not have this property |
+| `certified` safeguard (Alg. 2 line 8, true L_R) | never increases any client's risk, even under adversarial targets (Cor 2); the `gate` ablation does not have this property |
 | stochastic gradients, ζ > 0 | the error floor plateaus (Prop 4); an EMA projection removes most of the plateau |
+
+## The safeguard (Algorithm 2, line 8)
+
+`safeguard: certified` is the paper's rule, α = min{1, α*} with
+α* = (K − L_R η)⟨u, Π_u(w)⟩ / (L_R η ‖Π_u(w)‖²), applied only when ζ = 1 (a
+safeguard with ζ < 1 is rejected, as in Algorithm 2). L_R is unknown for deep nets, so
+`L_R: auto` estimates it per client: Hessian power iteration on a minibatch (5 steps,
+warm-started), times `L_R_safety` = 2, running maximum over the run. With an estimated
+L_R the update is the paper's rule, but Corollary 2's certificate assumes the true
+global constant and exact gradients, so report it as "safeguard with estimated L_R". If
+η > K/L_R the certified bonus is empty and the rule switches the consensus off (logged
+as `safeguard_infeasible`). Each round's estimate (`L_R_estimate`), the value in use
+(`L_R`) and the fraction of steps with α < 1 (`alpha_lt1`) are logged in `steps.jsonl`.
+
+`gate` (α ∈ {0, 1}, the L_R → 0 limit) and `backtrack` (minibatch line search,
+Remark 6(iii)) are ablations, not the paper's rule. In the quadratic suite `gate`
+increases client risk under adversarial targets.
 
 ## Defaults and caveats
 

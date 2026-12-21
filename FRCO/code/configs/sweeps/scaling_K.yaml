@@ -8,5 +8,5 @@ variants:
   - {algo: local_only}
   - {algo: frco, lambda: 0.001}
   - {algo: frco, Gamma: 0.01}
-  - {algo: frco_pc, zeta: 1.0, safeguard: gate, Gamma: 0.01}
+  - {algo: frco_pc, zeta: 1.0, safeguard: certified, Gamma: 0.01}
   - {algo: [feddf, fedmd, fedproto, fedtgp]}

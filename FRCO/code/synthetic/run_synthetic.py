@@ -186,7 +186,7 @@ def e4_zeta(seeds, E, T):
         solo_t = run_solo_gd(pop, T * E, step="1/L", Th0=Th0)[::E]       # tuned: 1/L_i
         q_solo_tuned = max(contraction(solo_t[:, i]) for i in range(K))
         d2 = pop.delta_pred2()
-        variants = [("PC", z, "none") for z in ZETAS] + [("PC", 1.0, "gate"), ("PC", 1.0, "lipschitz")] \
+        variants = [("PC", z, "none") for z in ZETAS] + [("PC", 1.0, "gate"), ("PC", 1.0, "certified")] \
             + [("PC_thm_step", z, "none") for z in ZETAS[1:-1]] \
             + [("FRCO_matched", z, "none") for z in ZETAS[:-1]] \
             + [("FRCO_matched_own_step", z, "none") for z in ZETAS[1:-1]]
@@ -315,7 +315,7 @@ def e5_noharm(seed, T):
                         max_step_increase=float(np.max(np.diff(solo, axis=0))))}
     for name, z, sg in [("FRCO", 0.0, "none"), ("FRCO-PC(1)", 1.0, "none"),
                         ("FRCO-PC(1) [gate]", 1.0, "gate"),
-                        ("FRCO-PC(1) [lipschitz]", 1.0, "lipschitz")]:
+                        ("FRCO-PC(1) [certified]", 1.0, "certified")]:
         for tgt in ["consensus", "adversarial"]:
             h = run_frco_pc(pop, lam, eta, E, T, zeta=z, safeguard=sg, Th0=Th0, target=tgt,
                             seed=seed, record_steps=True)
@@ -334,7 +334,7 @@ def e5_noharm(seed, T):
     Th0s = [np.zeros(base.dims[0])] * 4
     ref = run_solo_gd(same, 50, step=eta / 4, Th0=Th0s)
     dev = 0.0
-    for z, sg in [(0.0, "none"), (0.5, "none"), (1.0, "none"), (1.0, "gate"), (1.0, "lipschitz")]:
+    for z, sg in [(0.0, "none"), (0.5, "none"), (1.0, "none"), (1.0, "gate"), (1.0, "certified")]:
         h = run_frco_pc(same, 0.3, eta, 1, 50, zeta=z, safeguard=sg, Th0=Th0s)
         dev = max(dev, float(np.max(np.abs(h["R"] - ref))))
     res["prop5a_max_deviation_from_solo"] = dev
@@ -345,7 +345,7 @@ def plot_e5(res, path):
     plt = _plt()
     fig, axes = plt.subplots(1, 2, figsize=(11, 3.6), sharey=True)
     cols = {"FRCO": BLUE, "FRCO-PC(1)": ORANGE, "FRCO-PC(1) [gate]": VIOLET,
-            "FRCO-PC(1) [lipschitz]": AQUA}
+            "FRCO-PC(1) [certified]": AQUA}
     for ax, tgt in zip(axes, ["consensus", "adversarial"]):
         ax.plot(res["solo"]["curve"], color=GRAY, ls="--", label="solo (same step)")
         for name, c in cols.items():
