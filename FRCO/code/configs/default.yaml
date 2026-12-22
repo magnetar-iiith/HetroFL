@@ -40,14 +40,25 @@ byzantine_scale: 1.0
 num_rounds: 200
 E: 5                       # local steps per round
 batch_size: 64
-lr: 0.2                    # eta. Effective risk step is eta/K for every method.
+lr: 0.2                    # eta (nominal / maximum). Effective risk step is eta/K.
 momentum: 0.0              # paper analyses plain SGD
 max_update_norm: 0.0       # >0 clips ||d|| per step (off; not covered by the analysis)
 weight_decay: 5.0e-4       # treated as part of R_i
+# FRCO/FRCO-PC step rule. The analysis needs eta <= 1/beta, beta = L_R/K + lambda*L_phi^2
+# (Lemma 3), and eta <= (1-zeta)/beta_zeta for zeta in (0,1) (Thm 7). With the summed penalty
+# over m=500 points, lambda*L_phi^2 at initialisation is ~180 (ResNet-18), ~230 (ShuffleNetV2)
+# and ~1400 (MobileNetV2) for lambda=1e-3, so a fixed lr=0.2 diverges in round 1.
+lr_rule: auto_client       # auto_client: eta_i = min(lr, lr_safety/(lam L_phi_i^2)) per client (v5
+                           # "Fair step sizes"); auto_common: one eta = min_i; fixed: eta = lr
+lr_safety: 0.5
+beta_every: 5              # rounds between power-iteration estimates of lam*L_phi_i^2
+beta_iters: 5
+beta_ref_samples: 128      # points of A used in the estimate (rescaled by m/|S|)
 warmup_rounds: 0           # theta_i^0 by local training (shared, cached across algorithms)
 
 # ---- FRCO objective -----------------------------------------------------------
-lambda: 0.001              # (lambda/2)||phi_i - psi||_F^2 summed over A x C (= 0.5 in the old /m units)
+lambda: 1.0e-5             # (lambda/2)||phi_i - psi||_F^2 summed over A x C (= 0.005 in the old /m
+                           # units). Keeps beta_i near the risk curvature; tune with calibrate.yaml
 penalty_reduction: sum     # sum (paper) | mean
 upload: params             # params (Alg. 1, v5) | predictions (FRCO-P) -- accounting only
 

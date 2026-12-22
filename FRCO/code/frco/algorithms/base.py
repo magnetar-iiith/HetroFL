@@ -47,6 +47,7 @@ class FLAlgorithm:
         self.K = len(models)
         self.C = fed.num_classes
         self.lr = float(cfg["lr"])
+        self.lr_i = np.full(len(models), self.lr)     # per-client step (FRCO family may lower it)
         self.E = int(cfg["E"])
         self.B = int(cfg["batch_size"])
         self.wd = float(cfg.get("weight_decay", 0.0))
@@ -140,7 +141,7 @@ class FLAlgorithm:
             n = direction.norm()
             if n > self.max_update_norm:
                 direction = direction * (self.max_update_norm / n)
-        add_flat_(self.params[i], direction, -self.lr)
+        add_flat_(self.params[i], direction, -self.lr_i[i])
 
     def local_train(self, i, t, n_steps=None, extra=None):
         """Standard local SGD on CE (+ optional regulariser) with the matched step."""
@@ -279,7 +280,7 @@ class FLAlgorithm:
         state = dict(round=t, config_hash=self.log.cfg_hash, status=self.status,
                      models=[m.state_dict() for m in self.models],
                      mom_buf=self.mom_buf, cost=self.cost, comm=(self.comm_up, self.comm_down),
-                     extra_gflops=self.extra_gflops, server_gflops=self.server_gflops,
+                     extra_gflops=self.extra_gflops, server_gflops=self.server_gflops, lr_i=self.lr_i,
                      last_psi=self._last_psi, extra=self.extra_state(),
                      rng=dict(torch=torch.get_rng_state(), numpy=np.random.get_state(),
                               cuda=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None))
@@ -307,6 +308,7 @@ class FLAlgorithm:
         self.cost = st["cost"]
         self.comm_up, self.comm_down = st["comm"]
         self.extra_gflops, self.server_gflops = st["extra_gflops"], st["server_gflops"]
+        self.lr_i = st.get("lr_i", self.lr_i)
         self._last_psi = st["last_psi"]
         self.load_extra_state(st["extra"])
         torch.set_rng_state(st["rng"]["torch"])
@@ -503,7 +505,8 @@ class FLAlgorithm:
                                if self.device.type == "cuda" else 0.0))
         crow = [dict(round=t, client=i, tier=self.tiers[i], n_i=int(self.n_i[i]),
                      byzantine=i in self.byzantine, risk=risks[i][0], local_acc=risks[i][1],
-                     disagreement_i=float(dis_i[i]), gflops_cum=float(gflops[i]))
+                     disagreement_i=float(dis_i[i]), gflops_cum=float(gflops[i]),
+                     lr_i=float(self.lr_i[i]))
                 for i in range(K)]
 
         ge = int(c.get("grad_norm_every", 5))
